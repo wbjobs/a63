@@ -17,6 +17,11 @@ export const projects = pgTable('project', {
   repoName: varchar('repo_name', { length: 255 }).notNull(),
   fullName: varchar('full_name', { length: 511 }).notNull(),
   lastSyncAt: timestamp('last_sync_at', { withTimezone: true }),
+  lastSuccessfulReleaseDate: timestamp('last_successful_release_date', { withTimezone: true }),
+  releasesEtag: varchar('releases_etag', { length: 255 }),
+  lastSyncStatus: varchar('last_sync_status', { length: 20 }),
+  lastSyncError: text('last_sync_error'),
+  lastFailedAt: timestamp('last_failed_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
