@@ -14,6 +14,7 @@ export default defineNuxtConfig({
       },
     },
     databaseUrl: process.env.DATABASE_URL || 'postgres://postgres:postgres@localhost:5432/release_pulse',
+    redisUrl: process.env.REDIS_URL || 'redis://localhost:6379',
     session: {
       password: process.env.SESSION_SECRET || 'change-me-in-production-this-needs-to-be-32-chars',
       name: 'release-pulse-session',

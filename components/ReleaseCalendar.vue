@@ -53,11 +53,21 @@
                 class="absolute inset-0 flex items-center justify-center pointer-events-none"
               >
                 <span
-                  class="rounded-full"
+                  v-if="day.hasVulnerability"
+                  class="absolute rounded-full bg-red-500/30 animate-pulse"
+                  :style="{
+                    width: `${cellSize + 2}px`,
+                    height: `${cellSize + 2}px`,
+                    boxShadow: '0 0 8px 2px rgba(248, 81, 73, 0.6)',
+                  }"
+                />
+                <span
+                  class="rounded-full relative"
                   :style="{
                     width: `${dotSize}px`,
                     height: `${dotSize}px`,
                     backgroundColor: getDotColor(day),
+                    boxShadow: day.hasVulnerability ? '0 0 4px 1px rgba(248, 81, 73, 0.8)' : 'none',
                   }"
                 />
               </div>
@@ -71,6 +81,9 @@
                   {{ day.releases.map((r: any) => r.tagName).join(', ') }}
                 </p>
                 <p v-else class="text-text-secondary mt-1">无 Release</p>
+                <p v-if="day.hasVulnerability" class="text-red-400 mt-1">
+                  ⚠️ {{ day.vulnerabilityCount }} 个安全漏洞
+                </p>
               </div>
             </div>
           </div>
@@ -81,8 +94,26 @@
 </template>
 
 <script setup lang="ts">
+interface VulnerabilitySummary {
+  id: string
+  packageName: string
+  cveId: string | null
+  ghsaId: string | null
+  severity: string
+  title: string
+}
+
+interface CalendarRelease {
+  id: string
+  tagName: string
+  versionType: string
+  isPrerelease: boolean
+  vulnerabilityCount: number
+  vulnerabilities: VulnerabilitySummary[]
+}
+
 const props = defineProps<{
-  data: Record<string, { tagName: string; versionType: string; isPrerelease: boolean }[]> | null
+  data: Record<string, CalendarRelease[]> | null
   year: number
 }>()
 
@@ -96,9 +127,11 @@ const gap = 2
 
 interface CalendarDay {
   date: string | null
-  releases: { tagName: string; versionType: string; isPrerelease: boolean }[] | null
+  releases: CalendarRelease[] | null
   hasReleases: boolean
   dominantType: string | null
+  hasVulnerability: boolean
+  vulnerabilityCount: number
 }
 
 const weeks = computed(() => {
@@ -115,12 +148,15 @@ const weeks = computed(() => {
     const dateStr = formatDate(currentDate)
     const isInYear = currentDate.getFullYear() === props.year
     const releases = props.data?.[dateStr] || null
+    const vulnerabilityCount = releases?.reduce((sum, r) => sum + r.vulnerabilityCount, 0) || 0
 
     currentWeek.push({
       date: isInYear ? dateStr : null,
       releases,
       hasReleases: !!releases?.length,
       dominantType: getDominantType(releases),
+      hasVulnerability: vulnerabilityCount > 0,
+      vulnerabilityCount,
     })
 
     if (currentWeek.length === 7) {
@@ -182,7 +218,7 @@ function getMonthName(month: number): string {
 }
 
 function getDominantType(
-  releases: { tagName: string; versionType: string; isPrerelease: boolean }[] | null,
+  releases: CalendarRelease[] | null,
 ): string | null {
   if (!releases?.length) return null
   const priority = ['major', 'minor', 'patch', 'prerelease']

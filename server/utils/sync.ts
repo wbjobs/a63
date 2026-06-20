@@ -1,10 +1,12 @@
-import { eq } from 'drizzle-orm'
+import { eq, inArray } from 'drizzle-orm'
 import { sql } from 'drizzle-orm'
 import { useDb } from '~server/utils/db'
-import { projects, releases } from '~server/utils/schema'
+import { projects, releases, vulnerabilities, projectDependencies } from '~server/utils/schema'
 import { fetchGitHubReleases, GitHubRateLimitError } from '~server/utils/github'
 import type { GitHubRelease, FetchReleasesResult } from '~server/utils/github'
 import { parseSemVer } from '~server/utils/semver'
+import { scanDependenciesForVulnerabilities } from '~server/utils/vulnerability'
+import type { VulnerabilityInfo } from '~server/utils/vulnerability'
 
 export interface SyncResult {
   projectId: string
@@ -62,6 +64,114 @@ async function upsertReleasesBatch(db: ReturnType<typeof useDb>, projectId: stri
   })
 
   return batch.length
+}
+
+async function resolvePackageVersions(
+  packageNames: string[],
+  publishedAt: Date,
+): Promise<{ name: string; version: string }[]> {
+  const results: { name: string; version: string }[] = []
+
+  for (const name of packageNames) {
+    try {
+      const res = await fetch(`https://registry.npmjs.org/${encodeURIComponent(name)}`)
+      if (!res.ok) continue
+
+      const data = (await res.json()) as any
+      const timeEntries = Object.entries(data.time || {})
+        .filter(([ver]) => ver !== 'created' && ver !== 'modified' && data.versions?.[ver])
+        .sort(([, a], [, b]) => new Date(b as string).getTime() - new Date(a as string).getTime())
+
+      const publishedTime = publishedAt.getTime()
+      let closestVersion = data['dist-tags']?.latest
+      let minDiff = Infinity
+
+      for (const [version, timeStr] of timeEntries) {
+        const t = new Date(timeStr as string).getTime()
+        if (t <= publishedTime) {
+          const diff = publishedTime - t
+          if (diff < minDiff) {
+            minDiff = diff
+            closestVersion = version
+          }
+        }
+      }
+
+      if (closestVersion) {
+        results.push({ name, version: closestVersion })
+      }
+    } catch (err) {
+      console.warn(`解析包版本失败 ${name}:`, (err as Error).message)
+    }
+  }
+
+  return results
+}
+
+export async function scanVulnerabilitiesForProject(projectId: string): Promise<number> {
+  const db = useDb()
+
+  const deps = await db.select().from(projectDependencies).where(eq(projectDependencies.projectId, projectId))
+  if (deps.length === 0) return 0
+
+  const projectReleases = await db
+    .select({ id: releases.id, publishedAt: releases.publishedAt })
+    .from(releases)
+    .where(eq(releases.projectId, projectId))
+    .orderBy(releases.publishedAt)
+
+  if (projectReleases.length === 0) return 0
+
+  let totalVulns = 0
+
+  for (const r of projectReleases) {
+    const pkgVersions = await resolvePackageVersions(
+      deps.map((d) => d.name),
+      r.publishedAt,
+    )
+
+    if (pkgVersions.length === 0) continue
+
+    const vulns = await scanDependenciesForVulnerabilities(pkgVersions)
+
+    if (vulns.length > 0) {
+      await db.delete(vulnerabilities).where(eq(vulnerabilities.releaseId, r.id))
+
+      const vulnValues = vulns.map((v) => ({
+        releaseId: r.id,
+        projectId,
+        packageName: v.packageName,
+        versionRange: v.versionRange,
+        cveId: v.cveId,
+        ghsaId: v.ghsaId,
+        severity: v.severity,
+        title: v.title,
+        description: v.description,
+        publishedAt: v.publishedAt ? new Date(v.publishedAt) : null,
+      }))
+
+      await db.insert(vulnerabilities).values(vulnValues)
+      totalVulns += vulns.length
+
+      await db.update(releases).set({ vulnerabilityCount: vulns.length }).where(eq(releases.id, r.id))
+    } else {
+      await db.update(releases).set({ vulnerabilityCount: 0 }).where(eq(releases.id, r.id))
+    }
+  }
+
+  return totalVulns
+}
+
+export function asyncScanVulnerabilities(projectId: string): void {
+  setTimeout(async () => {
+    try {
+      console.log(`[Vulnerability Scan] 开始异步扫描项目 ${projectId}`)
+      const count = await scanVulnerabilitiesForProject(projectId)
+      console.log(`[Vulnerability Scan] 项目 ${projectId} 扫描完成，共发现 ${count} 个漏洞`)
+    } catch (err) {
+      console.error(`[Vulnerability Scan] 项目 ${projectId} 扫描失败:`, (err as Error).message)
+    }
+  }, 100)
 }
 
 export async function syncProjectReleases(projectId: string): Promise<SyncResult> {
@@ -180,6 +290,10 @@ export async function syncProjectReleases(projectId: string): Promise<SyncResult
     lastSyncAt: new Date(),
     updatedAt: new Date(),
   }).where(eq(projects.id, projectId))
+
+  if (ghReleases.length > 0) {
+    asyncScanVulnerabilities(projectId)
+  }
 
   return {
     projectId,
