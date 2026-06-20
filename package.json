@@ -1,0 +1,33 @@
+{
+  "name": "release-pulse",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "nuxt build",
+    "dev": "nuxt dev",
+    "generate": "nuxt generate",
+    "preview": "nuxt preview",
+    "postinstall": "nuxt prepare",
+    "db:generate": "drizzle-kit generate",
+    "db:push": "drizzle-kit push",
+    "db:migrate": "drizzle-kit migrate",
+    "db:studio": "drizzle-kit studio"
+  },
+  "dependencies": {
+    "nuxt": "^3.17.0",
+    "vue": "^3.5.0",
+    "vue-router": "^4.5.0",
+    "drizzle-orm": "^0.40.0",
+    "postgres": "^3.4.0",
+    "node-cron": "^3.0.3",
+    "markdown-it": "^14.1.0",
+    "lucide-vue-next": "^0.475.0"
+  },
+  "devDependencies": {
+    "@nuxtjs/tailwindcss": "^6.13.0",
+    "drizzle-kit": "^0.30.0",
+    "typescript": "^5.7.0",
+    "@types/node-cron": "^3.0.11",
+    "@types/markdown-it": "^14.1.0"
+  }
+}
